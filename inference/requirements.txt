@@ -1,0 +1,6 @@
+# SurfInspect Stage 1 Python dependencies
+# Note: Already satisfied by C:\Users\ASUS\Desktop\neu_det_yolo\.venv
+torch>=2.0.0
+torchvision>=0.15.0
+Pillow>=10.0.0
+numpy>=1.24.0
