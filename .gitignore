@@ -46,3 +46,9 @@ desktop.ini
 # *.pth
 # *.onnx
 
+<<<<<<< HEAD
+=======
+# Model B checkpoint (downloaded from Kaggle; do not commit)
+models/autoencoder_best.pt
+models/calibration.json
+>>>>>>> 200c0d9 (Implement Model B autoencoder support with NDJSON streaming)
