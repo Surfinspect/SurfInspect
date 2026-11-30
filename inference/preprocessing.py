@@ -10,9 +10,6 @@ import torch
 from model_loader import LoadedDetector
 
 
-SUPPORTED_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
-
-
 class ImagePreprocessingError(ValueError):
     """Raised when an input image is missing, unreadable, or corrupt."""
 

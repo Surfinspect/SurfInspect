@@ -84,7 +84,7 @@ export function revokeFilePreviews(files) {
   }
 }
 
-async function uploadFilesInBatches(sessionId, files, signal, onUploadProgress) {
+export async function uploadFilesInBatches(sessionId, files, signal, onUploadProgress) {
   const concurrency = 4
   let nextIndex = 0
   let uploadedCount = 0

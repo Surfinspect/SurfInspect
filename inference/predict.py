@@ -16,68 +16,15 @@ from typing import Iterable
 # Ensure sibling imports work regardless of current working directory
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from cli_utils import resolve_input_paths  # noqa: E402
 from model_a_supervised import SupervisedDefectModel  # noqa: E402
 from model_loader import DEFAULT_CHECKPOINT_PATH, load_supervised_model  # noqa: E402
-from preprocessing import SUPPORTED_IMAGE_EXTENSIONS  # noqa: E402
 
 
 def _emit(payload: dict, stream: bool) -> None:
     if stream:
         sys.stdout.write(json.dumps(payload) + "\n")
         sys.stdout.flush()
-
-
-def collect_folder_images(folder_path: str) -> list[str]:
-    """Collect candidate image files from a folder (non-recursive sorted)."""
-    if not os.path.isdir(folder_path):
-        raise FileNotFoundError(f"Folder does not exist: '{folder_path}'")
-
-    paths: list[str] = []
-    for entry in sorted(os.listdir(folder_path)):
-        full_path = os.path.join(folder_path, entry)
-        if not os.path.isfile(full_path):
-            continue
-        ext = os.path.splitext(entry)[1].lower()
-        if ext in SUPPORTED_IMAGE_EXTENSIONS:
-            paths.append(full_path)
-    return paths
-
-
-def resolve_input_paths(args: argparse.Namespace) -> list[str]:
-    paths: list[str] = []
-    if args.images:
-        paths.extend(args.images)
-    if args.folder:
-        paths.extend(collect_folder_images(args.folder))
-    if args.manifest:
-        with open(args.manifest, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict) and "images" in data:
-            paths.extend(data["images"])
-        elif isinstance(data, list):
-            paths.extend(data)
-        else:
-            raise ValueError("Manifest JSON must be a list or an object with 'images'")
-    if args.stdin_json:
-        raw = sys.stdin.read().strip()
-        if raw:
-            data = json.loads(raw)
-            if isinstance(data, dict) and "images" in data:
-                paths.extend(data["images"])
-            elif isinstance(data, list):
-                paths.extend(data)
-            else:
-                raise ValueError("Stdin JSON must be a list or an object with 'images'")
-
-    # Deduplicate preserving order
-    seen = set()
-    unique_paths: list[str] = []
-    for p in paths:
-        norm = os.path.abspath(p)
-        if norm not in seen:
-            seen.add(norm)
-            unique_paths.append(norm)
-    return unique_paths
 
 
 def run_batch(

@@ -1,6 +1,19 @@
-# SurfInspect Stage 1 Python dependencies
-# Note: Already satisfied by C:\Users\ASUS\Desktop\neu_det_yolo\.venv
-torch>=2.0.0
-torchvision>=0.15.0
+# SurfInspect Python dependencies (Model A + Model B).
+# Install into the shared <repo>/.venv:
+#   uv pip install --python .venv\Scripts\python.exe -r inference\requirements.txt
+# Model A also needs the sibling neu_det_yolo repo; Model B needs the sibling
+# autoencoder repo (the packages below cover its inference/calibration path).
+
+# Shared runtime (Model A + Model B)
+torch>=2.4
+torchvision>=0.19
 Pillow>=10.0.0
-numpy>=1.24.0
+numpy>=1.26
+
+# Model B (autoencoder inference + calibration)
+opencv-python>=4.9
+pandas>=2.2
+scikit-learn>=1.4
+matplotlib>=3.8
+pyyaml>=6.0
+tqdm>=4.66

@@ -1,0 +1,24 @@
+{
+  "date": "2026-11-30T01:53:34+00:00",
+  "git_commit": "f5d6bde70663e1a72303d0ef2dcce10fce2fbc0b",
+  "histogram_bins": 1000000,
+  "histogram_max": 1.0,
+  "images": 48,
+  "patches": 1996,
+  "pixel_error_max": 0.28490158915519714,
+  "pixel_error_mean": 0.0003975309473693834,
+  "pixel_error_quantiles": {
+    "50": 8.164863563763343e-05,
+    "90": 0.0008545600507926733,
+    "99": 0.005582516529562962,
+    "99.5": 0.008062229596273314,
+    "99.9": 0.015686183720000385
+  },
+  "pixel_error_std": 0.0012773765091003513,
+  "split": "val",
+  "tile_error_mean": 0.0003991648419234374,
+  "tile_error_p99": 0.002745411486830562,
+  "valid_pixels": 130374407,
+  "vmax_default": 0.008062229596273314,
+  "vmax_percentile": 99.5
+}

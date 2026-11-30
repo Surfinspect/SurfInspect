@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import AutoencoderPanel from './components/AutoencoderPanel'
 import {
   cancelBatchInspection,
   getEnvironmentInfo,
@@ -25,6 +26,7 @@ function formatBbox(box) {
 }
 
 export default function App() {
+  const [activeModel, setActiveModel] = useState('a')
   const [envInfo, setEnvInfo] = useState(null)
   const [folderLabel, setFolderLabel] = useState('')
   const [selectedFiles, setSelectedFiles] = useState([])
@@ -247,13 +249,21 @@ export default function App() {
         <div>
           <h1>SurfInspect</h1>
           <p className="subtitle">
-            Stage 1 — Supervised Steel Surface Defect Detection (Model A: ResNet-34 FPN)
+            {activeModel === 'a'
+              ? 'Stage 1 — Supervised Steel Surface Defect Detection (Model A: ResNet-34 FPN)'
+              : 'Stage 2 — Unsupervised Reconstruction-Error Analysis (Model B: Convolutional Autoencoder)'}
           </p>
         </div>
         <div className="env-pill">
           {envInfo?.available ? (
-            <span className={envInfo.checkpointExists ? 'status-ok' : 'status-err'}>
-              Vite Server Ready {progress.device ? `• ${progress.device.toUpperCase()}` : ''}
+            <span
+              className={
+                activeModel === 'a' && !envInfo.checkpointExists ? 'status-err' : 'status-ok'
+              }
+            >
+              Vite Server Ready
+              {activeModel === 'a' && !envInfo.checkpointExists ? ' • checkpoint missing' : ''}
+              {progress.device ? ` • ${progress.device.toUpperCase()}` : ''}
             </span>
           ) : (
             <span className="status-err">Vite Bridge Missing</span>
@@ -261,6 +271,23 @@ export default function App() {
         </div>
       </header>
 
+      <nav className="model-tabs" aria-label="Inspection model">
+        <button
+          className={activeModel === 'a' ? 'model-tab active' : 'model-tab'}
+          onClick={() => setActiveModel('a')}
+        >
+          Model A · Supervised
+        </button>
+        <button
+          className={activeModel === 'b' ? 'model-tab active' : 'model-tab'}
+          onClick={() => setActiveModel('b')}
+        >
+          Model B · Anomaly
+        </button>
+      </nav>
+
+      {activeModel === 'a' && (
+        <>
       {envInfo && !envInfo.available && (
         <div className="banner banner-error">{envInfo.error}</div>
       )}
@@ -588,6 +615,10 @@ export default function App() {
           )}
         </aside>
       </section>
+        </>
+      )}
+
+      <AutoencoderPanel hidden={activeModel !== 'b'} />
     </div>
   )
 }
