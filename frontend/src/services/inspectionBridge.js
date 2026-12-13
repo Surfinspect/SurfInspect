@@ -118,6 +118,43 @@ export async function uploadFilesInBatches(sessionId, files, signal, onUploadPro
   await Promise.all(workers)
 }
 
+export async function readNdjsonStream(response, onEvent) {
+  const reader = response.body?.getReader()
+  if (!reader) {
+    throw new Error('Streaming response unavailable in this browser.')
+  }
+
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  while (true) {
+    const { value, done } = await reader.read()
+    if (done) break
+
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split(/\r?\n/)
+    buffer = lines.pop() || ''
+
+    for (const line of lines) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+      try {
+        onEvent?.(JSON.parse(trimmed))
+      } catch {
+        // ignore malformed line
+      }
+    }
+  }
+
+  if (buffer.trim()) {
+    try {
+      onEvent?.(JSON.parse(buffer.trim()))
+    } catch {
+      // ignore trailing non-JSON
+    }
+  }
+}
+
 export async function startBatchInspection({
   files,
   objThresh,
@@ -157,40 +194,7 @@ export async function startBatchInspection({
       return { started: false, error: errBody.error || 'Could not start inspection.' }
     }
 
-    const reader = runRes.body?.getReader()
-    if (!reader) {
-      throw new Error('Streaming response unavailable in this browser.')
-    }
-
-    const decoder = new TextDecoder()
-    let buffer = ''
-
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split(/\r?\n/)
-      buffer = lines.pop() || ''
-
-      for (const line of lines) {
-        const trimmed = line.trim()
-        if (!trimmed) continue
-        try {
-          onEvent?.(JSON.parse(trimmed))
-        } catch {
-          // ignore malformed line
-        }
-      }
-    }
-
-    if (buffer.trim()) {
-      try {
-        onEvent?.(JSON.parse(buffer.trim()))
-      } catch {
-        // ignore trailing non-JSON
-      }
-    }
+    await readNdjsonStream(runRes, onEvent)
 
     return { started: true }
   } catch (err) {

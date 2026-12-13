@@ -22,7 +22,12 @@ from pathlib import Path
 from typing import Any
 
 SURFINSPECT_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_AUTOENCODER_ROOT = SURFINSPECT_ROOT.parent / "autoencoder"
+DEFAULT_AUTOENCODER_ROOT = SURFINSPECT_ROOT / "vendor" / "autoencoder"
+DEFAULT_AUTOENCODER_CANDIDATES = (
+    DEFAULT_AUTOENCODER_ROOT,
+    SURFINSPECT_ROOT.parent / "autoencoder",
+    SURFINSPECT_ROOT.parent / "unsupervised" / "autoencoder",
+)
 DEFAULT_CHECKPOINT_PATH = SURFINSPECT_ROOT / "models" / "autoencoder_best.pt"
 
 
@@ -30,22 +35,39 @@ class ModelBError(RuntimeError):
     """The autoencoder repo, checkpoint, or inference request cannot be used."""
 
 
-def resolve_autoencoder_root() -> Path:
-    """Resolve and validate the Component B checkout, adding it to sys.path."""
-    root = Path(
-        os.environ.get("SURFINSPECT_AUTOENCODER_REPO") or DEFAULT_AUTOENCODER_ROOT
-    ).expanduser().resolve()
+def _missing_autoencoder_files(root: Path) -> list[str]:
     required = [
         root / "src" / "infer.py",
         root / "src" / "models" / "autoencoder.py",
         root / "src" / "utils" / "checkpoint.py",
     ]
-    missing = [str(path) for path in required if not path.is_file()]
-    if missing:
-        raise ModelBError(
-            f"Autoencoder repo at '{root}' is missing required files: {missing}. "
-            "Set SURFINSPECT_AUTOENCODER_REPO to the Component B checkout."
+    return [str(path) for path in required if not path.is_file()]
+
+
+def resolve_autoencoder_root() -> Path:
+    """Resolve and validate the Component B checkout, adding it to sys.path."""
+    explicit = os.environ.get("SURFINSPECT_AUTOENCODER_REPO")
+    if explicit:
+        root = Path(explicit).expanduser().resolve()
+        missing = _missing_autoencoder_files(root)
+        if missing:
+            raise ModelBError(
+                f"Autoencoder repo at '{root}' is missing required files: {missing}. "
+                "Set SURFINSPECT_AUTOENCODER_REPO to the Component B checkout."
+            )
+    else:
+        candidates = [path.resolve() for path in DEFAULT_AUTOENCODER_CANDIDATES]
+        root = next(
+            (candidate for candidate in candidates if not _missing_autoencoder_files(candidate)),
+            None,
         )
+        if root is None:
+            checked = ", ".join(str(candidate) for candidate in candidates)
+            raise ModelBError(
+                f"Autoencoder repo not found (checked: {checked}). "
+                "Set SURFINSPECT_AUTOENCODER_REPO to the Component B checkout."
+            )
+
     root_str = str(root)
     if root_str not in sys.path:
         sys.path.insert(0, root_str)
@@ -196,26 +218,35 @@ class AutoencoderAnomalyModel:
             heatmap_png=None,
         )
 
-    def predict_image(self, image_path: str) -> AutoencoderInferenceResult:
-        """Score one image and render its heatmap, capturing per-image errors."""
+    def predict_image_with_map(
+        self, image_path: str, *, render_heatmap: bool = True
+    ) -> tuple[AutoencoderInferenceResult, Any, tuple[int, int] | None]:
+        """Score one image and return (result, raw_error_map, (orig_height, orig_width))."""
+        from PIL import Image
+
         abs_path = os.path.abspath(image_path)
         filename = os.path.basename(abs_path)
         try:
+            with Image.open(abs_path) as raw_img:
+                orig_width, orig_height = raw_img.size
+
             # src.infer.prepare_image() prints notes to stdout; keep NDJSON clean.
             with contextlib.redirect_stdout(sys.stderr):
                 gray = self._infer.prepare_image(
                     abs_path, tile_size=self.tile_size, max_size=self.max_size
                 )
-            result = self._infer.score_image(
+            score_result = self._infer.score_image(
                 self.model,
                 gray,
                 self.config,
                 self.device,
                 tile_stride=self.stride,
             )
-            scored_pixels, error_mean, error_p99, error_max = self._stats(result)
-            heatmap_png = self._render_png(gray, result, filename)
-            return AutoencoderInferenceResult(
+            scored_pixels, error_mean, error_p99, error_max = self._stats(score_result)
+            heatmap_png = (
+                self._render_png(gray, score_result, filename) if render_heatmap else None
+            )
+            result = AutoencoderInferenceResult(
                 model_id=self.model_id,
                 filename=filename,
                 path=abs_path,
@@ -227,8 +258,8 @@ class AutoencoderAnomalyModel:
                 },
                 tile_size=self.tile_size,
                 tile_stride=int(self.stride or self.tile_stride),
-                tiles_scored=int(result.tiles_scored),
-                tiles_dropped=int(result.tiles_dropped),
+                tiles_scored=int(score_result.tiles_scored),
+                tiles_dropped=int(score_result.tiles_dropped),
                 scored_pixels=scored_pixels,
                 error_mean=error_mean,
                 error_p99=error_p99,
@@ -236,5 +267,11 @@ class AutoencoderAnomalyModel:
                 vmax=self.vmax,
                 heatmap_png=heatmap_png,
             )
+            return result, score_result.error_map, (int(orig_height), int(orig_width))
         except Exception as exc:
-            return self._error_result(abs_path, exc)
+            return self._error_result(abs_path, exc), None, None
+
+    def predict_image(self, image_path: str) -> AutoencoderInferenceResult:
+        """Score one image and render its heatmap, capturing per-image errors."""
+        result, _, _ = self.predict_image_with_map(image_path, render_heatmap=True)
+        return result

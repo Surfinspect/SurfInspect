@@ -32,6 +32,7 @@ yarn-error.log*
 pnpm-debug.log*
 
 # Editor & OS files
+.vs/
 .vscode/
 .idea/
 *.swp
@@ -46,9 +47,6 @@ desktop.ini
 # *.pth
 # *.onnx
 
-<<<<<<< HEAD
-=======
 # Model B checkpoint (downloaded from Kaggle; do not commit)
 models/autoencoder_best.pt
 models/calibration.json
->>>>>>> 200c0d9 (Implement Model B autoencoder support with NDJSON streaming)

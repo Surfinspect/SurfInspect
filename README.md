@@ -1,19 +1,12 @@
 # SurfInspect
 
-Local steel-surface inspection UI with two independent models behind one React +
-Vite frontend:
+Local steel-surface inspection UI with two models and a combined decision-fusion flow behind one React + Vite frontend:
 
-- **Model A · Supervised** — ResNet-34 FPN detector (6 NEU-DET defect classes)
-  from the sibling `neu_det_yolo` repo. Draws bounding boxes and confidence
-  scores.
-- **Model B · Anomaly** — convolutional autoencoder from the sibling
-  `autoencoder` repo. Renders a 3-panel reconstruction-error figure
-  (`input | reconstruction | heatmap`) per image plus numeric error stats.
+- **Model A · Supervised** — ResNet-34 FPN detector (6 NEU-DET defect classes: `crazing`, `inclusion`, `patches`, `pitted_surface`, `rolled-in_scale`, `scratches`). Draws bounding boxes and confidence scores.
+- **Model B · Anomaly** — convolutional autoencoder that scores tiled grayscale images and renders a 3-panel reconstruction-error figure (`input | reconstruction | heatmap`) plus numeric error stats.
+- **Combined · Fusion** — runs Model A and Model B concurrently per image and applies decision fusion (`inference/decision_fusion.py`) to separate **known defects** (Model A detections corroborated with Model B reconstruction error) from **novel anomaly regions** (Model B pixel-error regions outside padded Model A boxes).
 
-There is no FastAPI/Flask backend. The HTTP API is Vite middleware in
-`frontend/vite/inspectPlugin.js`; it spawns the Python inference CLIs and streams
-NDJSON progress/results to the browser. Model B heatmaps are returned inline as
-base64 PNG data URLs, so there are no temp-image lifecycle issues.
+There is no FastAPI/Flask backend. The HTTP API is Vite middleware in `frontend/vite/inspectPlugin.js`; it spawns the Python inference CLIs and streams NDJSON progress/results to the browser. Model B heatmaps and fusion overlays are returned inline as base64 PNG data URLs.
 
 ---
 
@@ -21,25 +14,35 @@ base64 PNG data URLs, so there are no temp-image lifecycle issues.
 
 ```text
 SurfInspect/
-├── .venv/                                # Shared Python 3.12 env for Models A + B
+├── .venv/                                # Local Python 3.10+ env for Models A, B, and Combined (gitignored)
+├── vendor/                               # Bundled model implementations (self-contained defaults)
+│   ├── neu_det_yolo/                     # Model A detector, anchors, box utils, NMS, dataset preprocessing
+│   └── autoencoder/src/                  # Model B autoencoder, tiling inference, transforms, checkpoint utils
 ├── models/
 │   ├── neu_det_detector_best.pt          # Model A checkpoint (tracked)
-│   └── autoencoder_best.pt               # Model B checkpoint (gitignored, add locally)
+│   ├── autoencoder_best.pt               # Model B calibrated checkpoint (gitignored, add locally)
+│   └── calibration.json                  # Optional local calibration metadata (gitignored)
 ├── inference/
 │   ├── cli_utils.py                      # Shared --images/--folder/--manifest/--stdin-json parsing
-│   ├── model_loader.py                   # Loads ResNetFPNDetector + anchors from neu_det_yolo
+│   ├── model_loader.py                   # Loads ResNetFPNDetector + anchors (prefers vendor/neu_det_yolo)
 │   ├── preprocessing.py                  # Model A 320x320 RGB + ImageNet normalization
 │   ├── model_a_supervised.py             # Model A interface / result schema
 │   ├── predict.py                        # Model A batch CLI (NDJSON streaming)
-│   ├── model_b_autoencoder.py            # Model B adapter around ../autoencoder
-│   └── predict_autoencoder.py            # Model B batch CLI (NDJSON streaming)
+│   ├── model_b_autoencoder.py            # Model B adapter (prefers vendor/autoencoder)
+│   ├── predict_autoencoder.py            # Model B batch CLI (NDJSON streaming)
+│   ├── decision_fusion.py                # Known-defect corroboration + novel anomaly region extraction
+│   ├── predict_combined.py               # Combined Model A + Model B + Fusion CLI (NDJSON streaming)
+│   └── requirements.txt                  # Python runtime dependencies
 ├── frontend/
-│   ├── vite/inspectPlugin.js             # /api/env, /api/autoencoder/env, /api/inspect/*
+│   ├── vite/inspectPlugin.js             # /api/env, /api/autoencoder/env, /api/combined/env, /api/inspect/*
 │   └── src/
 │       ├── services/inspectionBridge.js  # Model A transport + shared upload helpers
 │       ├── services/autoencoderBridge.js # Model B transport
+│       ├── services/combinedBridge.js    # Combined · Fusion transport
 │       ├── components/AutoencoderPanel.jsx
-│       ├── App.jsx                       # Model A UI + Model A/B tabs
+│       ├── components/CombinedPanel.jsx
+│       ├── utils/defectDisplay.js
+│       ├── App.jsx                       # Model A UI + Model A / B / Combined tabs
 │       └── App.css
 └── Start-SurfInspect.bat
 ```
@@ -48,52 +51,40 @@ SurfInspect/
 
 ## Prerequisites
 
-1. **Python 3.10+** with the shared environment. `Start-SurfInspect.bat` and the
-   Vite middleware look for `<repo>/.venv/Scripts/python.exe` first.
+1. **Python 3.10+** with the shared environment. `frontend/vite/inspectPlugin.js` looks for `<repo>/.venv/Scripts/python.exe` first (after `SURFINSPECT_PYTHON`):
    ```powershell
-   uv venv --python 3.12 .venv
-   uv pip install --python .venv\Scripts\python.exe -r inference\requirements.txt
+   py -3.12 -m venv .venv
+   .\.venv\Scripts\python.exe -m pip install -r inference\requirements.txt
    ```
-   `inference/requirements.txt` covers both models. Add
-   `-r ..\autoencoder\requirements.txt` only if you also want the sibling repo's
-   test dependencies.
+   *(For GPU acceleration with CUDA, install the matching CUDA `torch`/`torchvision` wheels before or alongside `inference/requirements.txt`.)*
    Override the interpreter with `SURFINSPECT_PYTHON`.
-2. **Node.js LTS** and frontend deps:
+2. **Node.js LTS** and frontend dependencies:
    ```powershell
    cd frontend
    npm install
    ```
 
-### External model sources
+### Model sources & checkpoints
 
-| Model | Default repo | Override |
-| --- | --- | --- |
-| A | `<repo-parent>/neu_det_yolo` | `SURFINSPECT_MODEL_REPO` |
-| B | `<repo-parent>/autoencoder` | `SURFINSPECT_AUTOENCODER_REPO` |
+Both model implementations are bundled under `vendor/`, so no external sibling repositories are required. You can still override them with environment variables if needed:
 
-Model A also needs `models/neu_det_detector_best.pt` (tracked). Model B needs
-`models/autoencoder_best.pt`, which is **not** in the repo:
+| Model | Default bundled source | Fallback sibling path | Env override |
+| --- | --- | --- | --- |
+| A | `vendor/neu_det_yolo` | `../neu_det_yolo` | `SURFINSPECT_MODEL_REPO` |
+| B | `vendor/autoencoder` | `../autoencoder`, `../unsupervised/autoencoder` | `SURFINSPECT_AUTOENCODER_REPO` |
 
-```powershell
-# Put the Kaggle best.pt here (not last.pt):
-copy <download>\best.pt C:\Workspace\SurfInspect\models\autoencoder_best.pt
-# or point at a run directory / file:
-$env:SURFINSPECT_AUTOENCODER_CHECKPOINT = 'C:\path\to\run\best.pt'
-```
-
-The checkpoint must contain `config` (`config_version == 1`) and `calibration`
-(created by `python -m src.calibrate`). Until it exists, the Model B tab shows a
-clear "checkpoint missing" state and the run button stays disabled.
-
-If the Kaggle `best.pt` is a raw training checkpoint without calibration, run the
-sibling repo's calibration once (the clean validation split is in
-`../autoencoder/data`):
-
-```powershell
-cd ..\autoencoder
-C:\Workspace\SurfInspect\.venv\Scripts\python.exe -m src.calibrate `
-  --checkpoint C:\Workspace\SurfInspect\models\autoencoder_best.pt
-```
+- **Model A checkpoint:** `models/neu_det_detector_best.pt` is tracked in git.
+- **Model B checkpoint:** `models/autoencoder_best.pt` is **gitignored** (needed for **Model B · Anomaly** and **Combined · Fusion**). Place your calibrated `best.pt` there or set `SURFINSPECT_AUTOENCODER_CHECKPOINT`:
+  ```powershell
+  copy <download>\best.pt models\autoencoder_best.pt
+  # or point at a run directory / file:
+  $env:SURFINSPECT_AUTOENCODER_CHECKPOINT = 'C:\path\to\run\best.pt'
+  ```
+  The checkpoint must include `config` (`config_version == 1`) and `calibration`. If a raw training checkpoint lacks `calibration`, calibrate it using `vendor/autoencoder`:
+  ```powershell
+  cd vendor\autoencoder
+  ..\..\.venv\Scripts\python.exe -m src.calibrate --checkpoint ..\..\models\autoencoder_best.pt
+  ```
 
 ---
 
@@ -106,8 +97,7 @@ npm run build     # bundles to frontend/dist
 npm run preview   # serves dist + /api middleware
 ```
 
-Or from the repo root: `Start-SurfInspect.bat` (adds Node to PATH, opens the
-browser).
+Or from the repo root: `Start-SurfInspect.bat` (adds Node to PATH, opens the browser).
 
 ### Standalone CLIs
 
@@ -116,44 +106,33 @@ browser).
 .\.venv\Scripts\python.exe inference\predict.py --folder <dir> --stream
 .\.venv\Scripts\python.exe inference\predict.py --images a.jpg b.jpg --device cpu
 
-# Model B (checkpoint required)
+# Model B (calibrated checkpoint required)
 .\.venv\Scripts\python.exe inference\predict_autoencoder.py `
   --checkpoint models\autoencoder_best.pt --images a.png --stream
+
+# Combined · Fusion (Model A + Model B)
+.\.venv\Scripts\python.exe inference\predict_combined.py `
+  --images a.png --stream
 ```
 
-Both CLIs emit one JSON object per stdout line (`init`, `progress`, `result`,
-`done`, or `fatal_error`). Keep stdout pure NDJSON in `--stream` mode; the
-middleware silently drops non-JSON lines.
+All CLIs emit one JSON object per stdout line (`init`, `progress`, `result`, `done`, or `fatal_error`). Keep stdout pure NDJSON in `--stream` mode; the middleware silently drops non-JSON lines.
 
 ---
 
-## Model B notes
+## Model B & Fusion notes
 
-- **Trained on Fraunhofer steel plates** (grayscale, roughly 2448×2050), not
-  NEU-DET. Heatmaps on NEU-DET crops are not meaningful; the UI states this.
-- Output is a **visualization only** — there is no image-level anomaly score or
-  threshold. Higher reconstruction error means the image differs more from the
-  defect-free plates the autoencoder learned.
-- The checkpoint's tile size/stride and calibrated `vmax` are reused as-is. The
-  UI does not expose stride or per-image scaling.
-- `src.infer.prepare_image()` prints to stdout; the adapter redirects that to
-  stderr so NDJSON stays clean.
+- **Trained on Fraunhofer steel plates** (grayscale, roughly 2448×2050), not NEU-DET. Heatmaps on NEU-DET crops are not meaningful; the UI notes this.
+- In standalone **Model B · Anomaly**, output is a **visualization only** — there is no image-level anomaly score or threshold. Higher reconstruction error means the image differs more from the defect-free plates the autoencoder learned.
+- In **Combined · Fusion**, pixel reconstruction error is thresholded using calibrated `pixel_error_quantiles` (default quantile `99.5`, overridable via `--anomaly-threshold`) to corroborate Model A boxes and extract novel anomaly regions outside padded Model A boxes (`--min-region-area`, `--box-margin-px`).
+- `src.infer.prepare_image()` prints to stdout; `inference/model_b_autoencoder.py` redirects that to stderr so NDJSON stays clean.
 
 ---
 
 ## Contracts and gotchas
 
-- `/api/*` exists only while `vite` (dev or preview) runs. Serving
-  `frontend/dist` with a plain static server gives 404s for inspection
-  endpoints.
-- Only one inspection run (Model A or Model B) is allowed at a time; concurrent
-  requests get `409`.
-- `inference/` uses flat imports; `predict.py` and `predict_autoencoder.py` add
-  their own directory to `sys.path`.
-- Model A results use `ModelInferenceResult` / `DetectionItem`
-  (`source_model: "model_a"`). Model B emits `AutoencoderInferenceResult`
-  (`model_id: "model_b"`) with `heatmap_png` as a data URL.
-- Bounding boxes in Model A `bbox` are clamped to original image pixels;
-  `bbox_model_space` keeps the 320×320 detector coordinates.
-- There are no test/lint/typecheck scripts. Verify with `npm run build` and a
-  real inference run.
+- `/api/*` exists only while `vite` (dev or preview) runs. Serving `frontend/dist` with a plain static server gives 404s for inspection endpoints.
+- Only one inspection run (Model A, Model B, or Combined) is allowed at a time; concurrent requests get `409`.
+- `inference/` uses flat imports; `predict.py`, `predict_autoencoder.py`, and `predict_combined.py` add their own directory to `sys.path`.
+- Model A results use `ModelInferenceResult` / `DetectionItem` (`model_id: "model_a"`), Model B emits `AutoencoderInferenceResult` (`model_id: "model_b"`), and Combined emits `CombinedInferenceResult` (`model_id: "combined"`).
+- Bounding boxes in Model A `bbox` are clamped to original image pixels; `bbox_model_space` keeps the 320×320 detector coordinates.
+- There are no test/lint/typecheck scripts. Verify with `npm run build` and real inference runs.

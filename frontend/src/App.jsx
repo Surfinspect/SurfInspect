@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import AutoencoderPanel from './components/AutoencoderPanel'
+import CombinedPanel from './components/CombinedPanel'
 import {
   cancelBatchInspection,
   getEnvironmentInfo,
@@ -7,23 +8,7 @@ import {
   revokeFilePreviews,
   startBatchInspection,
 } from './services/inspectionBridge'
-
-const CLASS_COLORS = {
-  crazing: '#ef4444',
-  inclusion: '#38bdf8',
-  patches: '#22c55e',
-  pitted_surface: '#eab308',
-  'rolled-in_scale': '#c084fc',
-  scratches: '#fb923c',
-}
-
-function getClassColor(className) {
-  return CLASS_COLORS[className] || '#94a3b8'
-}
-
-function formatBbox(box) {
-  return `[${box.map((v) => Number(v).toFixed(1)).join(', ')}]`
-}
+import { formatBbox, getClassColor } from './utils/defectDisplay'
 
 export default function App() {
   const [activeModel, setActiveModel] = useState('a')
@@ -251,7 +236,9 @@ export default function App() {
           <p className="subtitle">
             {activeModel === 'a'
               ? 'Stage 1 — Supervised Steel Surface Defect Detection (Model A: ResNet-34 FPN)'
-              : 'Stage 2 — Unsupervised Reconstruction-Error Analysis (Model B: Convolutional Autoencoder)'}
+              : activeModel === 'b'
+                ? 'Stage 2 — Unsupervised Reconstruction-Error Analysis (Model B: Convolutional Autoencoder)'
+                : 'Combined — Concurrent Model A + Model B with Decision Fusion'}
           </p>
         </div>
         <div className="env-pill">
@@ -283,6 +270,12 @@ export default function App() {
           onClick={() => setActiveModel('b')}
         >
           Model B · Anomaly
+        </button>
+        <button
+          className={activeModel === 'combined' ? 'model-tab active' : 'model-tab'}
+          onClick={() => setActiveModel('combined')}
+        >
+          Combined · Fusion
         </button>
       </nav>
 
@@ -619,6 +612,7 @@ export default function App() {
       )}
 
       <AutoencoderPanel hidden={activeModel !== 'b'} />
+      <CombinedPanel hidden={activeModel !== 'combined'} />
     </div>
   )
 }

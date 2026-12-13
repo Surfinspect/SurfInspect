@@ -11,9 +11,11 @@ const PREDICT_SCRIPT = path.join(SURFINSPECT_ROOT, 'inference', 'predict.py')
 const CHECKPOINT_PATH = path.join(SURFINSPECT_ROOT, 'models', 'neu_det_detector_best.pt')
 const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.bmp', '.tif', '.tiff'])
 
-const AUTOENCODER_ROOT = path.resolve(
-  process.env.SURFINSPECT_AUTOENCODER_REPO || path.join(SURFINSPECT_ROOT, '..', 'autoencoder'),
-)
+const AUTOENCODER_REPO_CANDIDATES = [
+  path.join(SURFINSPECT_ROOT, 'vendor', 'autoencoder'),
+  path.join(SURFINSPECT_ROOT, '..', 'autoencoder'),
+  path.join(SURFINSPECT_ROOT, '..', 'unsupervised', 'autoencoder'),
+].map((candidate) => path.resolve(candidate))
 const AUTOENCODER_PREDICT_SCRIPT = path.join(
   SURFINSPECT_ROOT,
   'inference',
@@ -24,14 +26,64 @@ const AUTOENCODER_CHECKPOINT_DEFAULT = path.join(
   'models',
   'autoencoder_best.pt',
 )
+const COMBINED_PREDICT_SCRIPT = path.join(
+  SURFINSPECT_ROOT,
+  'inference',
+  'predict_combined.py',
+)
+const MODEL_A_REPO_CANDIDATES = [
+  path.join(SURFINSPECT_ROOT, 'vendor', 'neu_det_yolo'),
+  path.join(SURFINSPECT_ROOT, '..', 'neu_det_yolo'),
+].map((candidate) => path.resolve(candidate))
 
-function resolvePythonExecutable() {
+function hasModelARepo(repoRoot) {
+  return (
+    fs.existsSync(path.join(repoRoot, 'detector_model.py')) &&
+    fs.existsSync(path.join(repoRoot, 'inference.py'))
+  )
+}
+
+function resolveModelARoot() {
+  const explicit = process.env.SURFINSPECT_MODEL_REPO
+  if (explicit) {
+    return path.resolve(explicit)
+  }
+  const found = MODEL_A_REPO_CANDIDATES.find((candidate) => hasModelARepo(candidate))
+  return found || MODEL_A_REPO_CANDIDATES[0]
+}
+
+function hasAutoencoderInfer(repoRoot) {
+  return fs.existsSync(path.join(repoRoot, 'src', 'infer.py'))
+}
+
+function resolveAutoencoderRoot() {
+  const explicit = process.env.SURFINSPECT_AUTOENCODER_REPO
+  if (explicit) {
+    return path.resolve(explicit)
+  }
+  const found = AUTOENCODER_REPO_CANDIDATES.find((candidate) => hasAutoencoderInfer(candidate))
+  return found || AUTOENCODER_REPO_CANDIDATES[0]
+}
+
+function resolvePythonExecutable({ preferAutoencoder = false } = {}) {
+  const autoencoderRoot = resolveAutoencoderRoot()
+  const modelAVenvs = [
+    path.resolve(SURFINSPECT_ROOT, '..', 'neu_det_yolo', '.venv', 'Scripts', 'python.exe'),
+    path.resolve(SURFINSPECT_ROOT, '..', 'neu_det_yolo', '.venv', 'bin', 'python'),
+  ]
+  const modelBVenvs = [
+    path.join(autoencoderRoot, '.venv', 'Scripts', 'python.exe'),
+    path.join(autoencoderRoot, '.venv', 'bin', 'python'),
+    path.resolve(SURFINSPECT_ROOT, '..', 'autoencoder', '.venv', 'Scripts', 'python.exe'),
+  ]
+  const orderedSiblingVenvs = preferAutoencoder
+    ? [...modelBVenvs, ...modelAVenvs]
+    : [...modelAVenvs, ...modelBVenvs]
+
   const candidates = [
     process.env.SURFINSPECT_PYTHON,
     path.join(SURFINSPECT_ROOT, '.venv', 'Scripts', 'python.exe'),
-    path.resolve(SURFINSPECT_ROOT, '..', 'neu_det_yolo', '.venv', 'Scripts', 'python.exe'),
-    path.resolve(SURFINSPECT_ROOT, '..', 'autoencoder', '.venv', 'Scripts', 'python.exe'),
-    path.resolve(SURFINSPECT_ROOT, '..', 'neu_det_yolo', '.venv', 'bin', 'python'),
+    ...orderedSiblingVenvs,
   ].filter(Boolean)
 
   for (const candidate of candidates) {
@@ -249,21 +301,46 @@ function createMiddleware() {
     }
 
     if (req.method === 'GET' && url.pathname === '/api/autoencoder/env') {
+      const autoencoderRepo = resolveAutoencoderRoot()
       const checkpointPath = resolveAutoencoderCheckpoint()
       sendJson(res, 200, {
         available: true,
         mode: 'vite',
-        pythonExecutable: resolvePythonExecutable(),
-        autoencoderRepo: AUTOENCODER_ROOT,
-        autoencoderRepoExists: fs.existsSync(
-          path.join(AUTOENCODER_ROOT, 'src', 'infer.py'),
-        ),
+        pythonExecutable: resolvePythonExecutable({ preferAutoencoder: true }),
+        autoencoderRepo,
+        autoencoderRepoExists: hasAutoencoderInfer(autoencoderRepo),
         predictScript: AUTOENCODER_PREDICT_SCRIPT,
         predictScriptExists: fs.existsSync(AUTOENCODER_PREDICT_SCRIPT),
         checkpointPath,
         checkpointDefault: AUTOENCODER_CHECKPOINT_DEFAULT,
         checkpointExists: fs.existsSync(checkpointPath),
         checkpointSource: process.env.SURFINSPECT_AUTOENCODER_CHECKPOINT
+          ? 'env'
+          : 'default',
+      })
+      return
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/combined/env') {
+      const modelARepo = resolveModelARoot()
+      const autoencoderRepo = resolveAutoencoderRoot()
+      const checkpointBPath = resolveAutoencoderCheckpoint()
+      sendJson(res, 200, {
+        available: true,
+        mode: 'vite',
+        pythonExecutable: resolvePythonExecutable({ preferAutoencoder: true }),
+        predictScript: COMBINED_PREDICT_SCRIPT,
+        predictScriptExists: fs.existsSync(COMBINED_PREDICT_SCRIPT),
+        modelARepo,
+        modelARepoExists: hasModelARepo(modelARepo),
+        checkpointAPath: CHECKPOINT_PATH,
+        checkpointAExists: fs.existsSync(CHECKPOINT_PATH),
+        autoencoderRepo,
+        autoencoderRepoExists: hasAutoencoderInfer(autoencoderRepo),
+        checkpointBPath,
+        checkpointBDefault: AUTOENCODER_CHECKPOINT_DEFAULT,
+        checkpointBExists: fs.existsSync(checkpointBPath),
+        checkpointBSource: process.env.SURFINSPECT_AUTOENCODER_CHECKPOINT
           ? 'env'
           : 'default',
       })
@@ -427,7 +504,7 @@ function createMiddleware() {
         return
       }
 
-      const pythonExe = resolvePythonExecutable()
+      const pythonExe = resolvePythonExecutable({ preferAutoencoder: true })
       const checkpointPath = resolveAutoencoderCheckpoint()
 
       if (!fs.existsSync(AUTOENCODER_PREDICT_SCRIPT)) {
@@ -462,6 +539,113 @@ function createMiddleware() {
       }
       if (Number.isFinite(Number(body?.stride)) && Number(body.stride) > 0) {
         args.push('--stride', String(Number(body.stride)))
+      }
+
+      startPythonStream({
+        res,
+        sessionId,
+        session,
+        pythonExe,
+        args,
+        cwd: path.join(SURFINSPECT_ROOT, 'inference'),
+      })
+      return
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/combined/run') {
+      let body
+      try {
+        body = await readJsonBody(req)
+      } catch {
+        sendJson(res, 400, { started: false, error: 'Invalid JSON request body.' })
+        return
+      }
+
+      const sessionId = body?.sessionId
+      const session = sessions.get(sessionId)
+      if (!session || session.files.size === 0) {
+        if (sessionId) cleanupSession(sessionId)
+        sendJson(res, 400, { started: false, error: 'No uploaded images found for session.' })
+        return
+      }
+
+      if (activeRun && activeRun.child && !activeRun.child.killed) {
+        cleanupSession(sessionId)
+        sendJson(res, 409, { started: false, error: 'An inspection batch is already running.' })
+        return
+      }
+
+      const pythonExe = resolvePythonExecutable({ preferAutoencoder: true })
+      const checkpointBPath = resolveAutoencoderCheckpoint()
+
+      if (!fs.existsSync(COMBINED_PREDICT_SCRIPT)) {
+        cleanupSession(sessionId)
+        sendJson(res, 500, {
+          started: false,
+          error: `Combined inference script not found: ${COMBINED_PREDICT_SCRIPT}`,
+        })
+        return
+      }
+      if (!fs.existsSync(CHECKPOINT_PATH)) {
+        cleanupSession(sessionId)
+        sendJson(res, 500, {
+          started: false,
+          error: `Model A checkpoint not found: ${CHECKPOINT_PATH}`,
+        })
+        return
+      }
+      if (!fs.existsSync(checkpointBPath)) {
+        cleanupSession(sessionId)
+        sendJson(res, 500, {
+          started: false,
+          error:
+            `Model B checkpoint not found: ${checkpointBPath}. ` +
+            'Download the Kaggle best.pt to models/autoencoder_best.pt or set ' +
+            'SURFINSPECT_AUTOENCODER_CHECKPOINT.',
+        })
+        return
+      }
+
+      const objThresh = Number.isFinite(Number(body?.objThresh)) ? Number(body.objThresh) : 0.35
+      const nmsThresh = Number.isFinite(Number(body?.nmsThresh)) ? Number(body.nmsThresh) : 0.4
+      const minRegionArea = Number.isFinite(Number(body?.minRegionArea))
+        ? Math.max(1, Math.round(Number(body.minRegionArea)))
+        : 64
+      const boxMarginPx = Number.isFinite(Number(body?.boxMarginPx))
+        ? Math.max(0, Math.round(Number(body.boxMarginPx)))
+        : 8
+
+      const args = [
+        COMBINED_PREDICT_SCRIPT,
+        '--stdin-json',
+        '--stream',
+        '--checkpoint-a',
+        CHECKPOINT_PATH,
+        '--checkpoint-b',
+        checkpointBPath,
+        '--obj-thresh',
+        String(objThresh),
+        '--nms-thresh',
+        String(nmsThresh),
+        '--min-region-area',
+        String(minRegionArea),
+        '--box-margin-px',
+        String(boxMarginPx),
+      ]
+
+      if (
+        body?.anomalyThreshold !== null &&
+        body?.anomalyThreshold !== undefined &&
+        body?.anomalyThreshold !== '' &&
+        Number.isFinite(Number(body.anomalyThreshold)) &&
+        Number(body.anomalyThreshold) > 0
+      ) {
+        args.push('--anomaly-threshold', String(Number(body.anomalyThreshold)))
+      } else {
+        const quantile = Number.isFinite(Number(body?.calibrationQuantile))
+          ? Number(body.calibrationQuantile)
+          : 99.5
+        args.push('--calibration-quantile', String(quantile))
       }
 
       startPythonStream({

@@ -13,6 +13,7 @@ SURFINSPECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 DEFAULT_CHECKPOINT_PATH = os.path.join(
     SURFINSPECT_ROOT, "models", "neu_det_detector_best.pt"
 )
+BUNDLED_MODEL_REPO_DIR = os.path.join(SURFINSPECT_ROOT, "vendor", "neu_det_yolo")
 DEFAULT_MODEL_REPO_DIR = os.path.abspath(
     os.path.join(SURFINSPECT_ROOT, "..", "neu_det_yolo")
 )
@@ -24,10 +25,15 @@ class ModelLoadError(RuntimeError):
 
 def resolve_model_repo_dir(model_repo_dir: str | None = None) -> str:
     """Resolve and validate the existing neu_det_yolo implementation directory."""
+    default_repo_dir = (
+        BUNDLED_MODEL_REPO_DIR
+        if os.path.isdir(BUNDLED_MODEL_REPO_DIR)
+        else DEFAULT_MODEL_REPO_DIR
+    )
     repo_dir = os.path.abspath(
         model_repo_dir
         or os.environ.get("SURFINSPECT_MODEL_REPO")
-        or DEFAULT_MODEL_REPO_DIR
+        or default_repo_dir
     )
     required_files = [
         "detector_model.py",
